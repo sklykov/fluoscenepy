@@ -426,7 +426,7 @@ class UscopeScene:
         Returns
         -------
         tuple \n
-            With the placed objects.
+            Containing placed objects (FluorObj instances).
 
         """
         if len(fluo_objects) > 0 and self.image is not None:
@@ -642,27 +642,27 @@ class UscopeScene:
     def put_objects_on(self, fluo_objects: tuple = (), save_objects: bool = True, save_only_objects_inside: bool = False,
                        rewrite_objects: bool = False):
         """
-        Put the provided objects on the scene by checking pixelwise the provided profiles.
+        Draw the provided objects on the scene.
 
-        In the case of intersection of two objects profiles, selecting the maximum intensity from them.
+        Where object profiles overlap, use the higher intensity at each pixel.
 
         Parameters
         ----------
-        fluo_objects : tuple, optional  \n
-            Fluorescent objects, instances of FluorObj class, packed in a tuple. The default is (). \n
-        save_objects : bool, optional \n
-            If True, append the objects to this scene's 'fluo_objects' list. The default is True. \n
-            Note that, if it's False, then before placing the objects, the scene will be cleared
-            (stored before objects will be removed from it). \n
-        save_only_objects_inside : bool, optional \n
-            Save only objects that are inside the image. The default is False. \n
-        rewrite_objects : bool, optional \n
-            If True, replace this scene's saved objects with the provided objects.
-            The default is False. \n
+        fluo_objects : tuple of FluorObj, optional
+            Objects to draw. The default is an empty tuple.
+        save_objects : bool, optional
+            Save the provided objects in the scene's ``fluo_objects`` list. If False, clear the
+            image before drawing and keep the existing saved list. The default is True.
+        save_only_objects_inside : bool, optional
+            When saving objects, save only those marked as within the image. The default is False.
+        rewrite_objects : bool, optional
+            When ``save_objects`` is True, replace the saved list used by ``recreate_scene()``. \n
+            If the scene already has saved objects, their previously drawn pixels remain visible
+            until the image is cleared. The default is False, which appends to the saved list.
 
         Returns
         -------
-        None.
+        None
 
         """
         if len(fluo_objects) > 0:
@@ -816,23 +816,36 @@ class UscopeScene:
     def add_noise(self, seed: int | None = None, mean_g: int | float | None = None,
                   sigma_g: int | float | None = None, gain_p: float = 1.0) -> np.ndarray | None:
         """
-        Add pixelwise at first Poisson (signal dependent shot noise) and after background (Gaussian or detector) noise.
+        Add Poisson shot noise and Gaussian background noise to the scene.
 
-        The equation for replacing an original pixel value: z = gain_p*Poisson(pixel) + Gaussian(mean_g, sigma_g) - as in ref. [3] \n
-        The original background (simply defined as zero valued pixel) will be set as: z0 = Gaussian(mean_g, sigma_g)  \n
-        Negative or exceeding of maximum value of original type of input image would be clipped to 0 or to max value accordingly. \n
-        Note that if the called again on the scene, this method will add newly generated noise to the initial image. \n
+        For each positive pixel, use its intensity as the mean of a Poisson sample, multiply
+        that sample by ``gain_p``, and add a Gaussian background sample (see reference [3]). \n
+        Zero-valued pixels receive only the background. Negative Gaussian samples are clipped
+        to zero, and the result is capped at the maximum intensity for the scene's image type.
+        Repeated calls generate noise from the saved noise-free image.
 
         Parameters
         ----------
-        seed : int, optional \n
-            Long integer for initializing pseudorandom generator for repeating generated sequences. The default is None. \n
-        mean_g : int, float or None, optional \n
-            Mean for additive Gaussian noise. If None, will be set to 0.125*(max pixel value in an image). The default is None. \n
-        sigma_g : int, float or None, optional \n
-            Sigma for additive Gaussian noise. If None, will be set to 0.04125*(max pixel value in an image). The default is None. \n
-        gain_p: float, optional \n
-            Gain (alpha) parameter for multiplying of Poisson distributed value of pixel intensity. The default is 1.0. \n
+        seed : int or None, optional
+            Non-negative integer seed for reproducible sampling, including zero. The default,
+            None, lets the random number generator choose a seed.
+        mean_g : int, float or None, optional
+            Finite, non-negative mean of the Gaussian background before clipping, in pixel intensity
+            units. Zero centers the noise distribution at zero. \n
+            The default, None, uses 12.5% of the highest pixel value in the noise-free scene.
+        sigma_g : int, float or None, optional
+            Finite, non-negative standard deviation of the Gaussian background, in pixel intensity
+            units. Zero gives a constant background equal to ``mean_g``. \n
+            The default, None, uses 33% of the effective ``mean_g``, including an explicitly supplied mean.
+        gain_p : float, optional
+            Finite, non-negative multiplier for the Poisson sample. Zero removes the Poisson
+            contribution, leaving only the Gaussian background. The default is 1.0.
+
+        Returns
+        -------
+        numpy.ndarray or None
+            The scene image after adding noise. A cleared scene returns its blank image.
+            Returns None if the scene has no image.
 
         References
         ----------
@@ -841,16 +854,14 @@ class UscopeScene:
         [2] Online Resource: https://bioimagebook.github.io/chapters/3-fluorescence/3-formation_noise/formation_noise.html  \n
         [3] "Optimal inversion of the generalized Anscombe transformation for Poisson-Gaussian noise", M. Mäkitalo, A. Foi (2012) \n
 
-        Returns
-        -------
-        numpy.ndarray | None \n
-            The scene added shot (Poisson) and detector (Gaussian) noises if image is provided. \n
-
         """
         if seed is None:
             rng = np.random.default_rng()
         else:
             rng = np.random.default_rng(seed)
+        # Reject input negative noise properties
+        if gain_p < 0.0 or (mean_g is not None and mean_g < 0.0 ) or (sigma_g is not None and sigma_g < 0.0):
+            raise ValueError("All Noise Properties should have non-negative values")
         # Make the estimation of mean and sigma for a normal distribution to be based on the original noiseless image
         if self.__noise_added and self.denoised_image is not None:
             self.image = self.denoised_image.copy()  # since the the image used later for adding a noise
@@ -904,30 +915,42 @@ class UscopeScene:
     def noise2image(image: np.ndarray, seed: int | None = None, mean_g: int | float | None = None,
                     sigma_g: int | float | None = None, gain_p: float = 1.0) -> np.ndarray:
         """
-        Add pixelwise at first Poisson (signal dependent shot noise) and after background (Gaussian or detector) noise.
+        Return a copy of an image with Poisson shot noise and Gaussian background noise.
 
-        The equation for replacing an original pixel value: z = gain_p*Poisson(pixel) + Gaussian(mean_g, sigma_g) - as in ref. [3] \n
-        The original background (simply defined as zero valued pixel) will be set as: z0 = Gaussian(mean_g, sigma_g)  \n
-        Negative or exceeding of maximum value of original type of input image would be clipped to 0 or to max value accordingly. \n
-        Note that if the called again on the scene, this method will add newly generated noise to the initial image. \n
+        For each positive pixel, use its intensity as the mean of a Poisson sample, multiply
+        that sample by ``gain_p``, and add a Gaussian background sample (see reference [3]). \n
+        Pixels with zero or negative intensity receive only the background. Negative Gaussian
+        samples are clipped to zero, and the result is capped at the maximum intensity for
+        the image type.
 
         Parameters
         ----------
-        image : np.ndarray \n
-            2D array as an image.\n
-        seed : int, optional\n
-            Integer seed used for repeatability of numpy random generation methods. The default is None.
-        mean_g : int, float or None, optional\n
-            rng.normal(mean_g, sigma_g...) - used in this call. The default is None (mean = 0.125*max(source_image)).\n
-        sigma_g : int, float or None, optional\n
-            rng.normal(mean_g, sigma_g...) - used in this call. The default is None (sigma = 0.04125*max(source_image)).\n
-        gain_p: float, optional \n
-            Gain (alpha) parameter for multiplying of Poisson distributed value of pixel intensity. The default is 1.0. \n
+        image : numpy.ndarray
+            Two-dimensional image with dtype ``uint8``, ``uint16``, or ``float64``.
+        seed : int or None, optional
+            Non-negative integer seed for reproducible sampling, including zero. The default,
+            None, lets the random number generator choose a seed.
+        mean_g : int, float or None, optional
+            Finite, non-negative mean of the Gaussian background before clipping, in pixel intensity
+            units. Zero centers the distribution at zero. \n
+            The default, None, uses 12.5% of the highest pixel value in the input image.
+        sigma_g : int, float or None, optional
+            Finite, non-negative standard deviation of the Gaussian background, in pixel intensity
+            units. Zero gives a constant background equal to ``mean_g``. \n
+            The default, None, uses 33% of the effective ``mean_g``, including an explicitly supplied mean.
+        gain_p : float, optional
+            Finite, non-negative multiplier for the Poisson sample. Zero removes the Poisson
+            contribution, leaving only the Gaussian background. The default is 1.0.
+
+        Returns
+        -------
+        numpy.ndarray
+            Noisy image with the same shape and dtype as the input image.
 
         Raises
         ------
         ValueError
-            Check error signature.
+            If the input image has an unsupported dtype.
 
         References
         ----------
@@ -935,11 +958,6 @@ class UscopeScene:
         G. Jacquemet, A. Krull (2021) \n
         [2] Online Resource: https://bioimagebook.github.io/chapters/3-fluorescence/3-formation_noise/formation_noise.html  \n
         [3] "Optimal inversion of the generalized Anscombe transformation for Poisson-Gaussian noise", M. Mäkitalo, A. Foi (2012) \n
-
-        Returns
-        -------
-        noisy_image : np.ndarray \n
-            With the type as the input image.\n
 
         """
         source_image = np.copy(image)  # to guarantee that input image is not modified
@@ -949,6 +967,9 @@ class UscopeScene:
             rng = np.random.default_rng()
         else:
             rng = np.random.default_rng(seed)
+        # Reject input negative noise properties
+        if gain_p < 0.0 or (mean_g is not None and mean_g < 0.0 ) or (sigma_g is not None and sigma_g < 0.0):
+            raise ValueError("All Noise Properties should have non-negative values")
         # Add the Gaussian noise (background)
         if mean_g is None:
             mean_g = 0.125*np.max(source_image)  # 12.5% of the max value
