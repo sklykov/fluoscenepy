@@ -110,11 +110,11 @@ samples_pl = scene.set_random_places(samples, overlapping=False, touching=False,
 scene.put_objects_on(samples_pl, save_only_objects_inside=True)
 scene.add_noise()  # Apply the default Poisson and Gaussian noise model
 ```
-Generated scene before adding noise.
+The generated scene before noise is added.
 
 ![Scene without noise](./src/fluoscenepy/readme_images/Scene_without_noise_1.png)
 
-The same scene after adding noise with the default parameters.
+The same scene after calling `scene.add_noise()` with the default Poisson and Gaussian noise settings.
 
 ![Scene with noise](./src/fluoscenepy/readme_images/Scene_with_noise_1.png)
 
@@ -174,10 +174,11 @@ verification can significantly increase processing time, potentially taking seve
 of a single object.
 
 ### Casting of images
-`UscopeScene.cast_image()` converts or normalizes a 2D NumPy array. If the image is classified as flat or too noisy, the
-method warns and reports the conversion it applied. Pass `suppress_warnings=True` to suppress that warning.
 
-This self-contained example normalizes an image containing a bright square on a dark background.
+`UscopeScene.cast_image()` converts or normalizes a 2D NumPy array. If the method detects a flat or overly noisy
+image, it reports which conversion it applied. Set `suppress_warnings=True` to hide the warning.
+
+The example uses `option="0,1"` to map the dark background to `0.0` and the bright square to `1.0`.
 
 ```python
 import numpy as np
@@ -188,20 +189,21 @@ img = np.zeros((12, 12), dtype=np.uint16)
 img[4:8, 4:8] = 400  # Set the 4 × 4 square to an intensity of 400
 img_norm = UscopeScene.cast_image(img, option="0,1")  # Map background to 0.0 and the square to 1.0
 ```
-Casting rules are depending on the acceptable 'option' variable:  
-'neg.norm.' - outputs np.float64 image normalized to the range [-1.0, 1.0] ('negative normalized');  
-'int8' - outputs np.int8 image rescaled to the range [-127, 127];  
-'int16' - outputs np.int16 image rescaled to the range [-32767, 32767];  
-'norm' (default) - outputs np.float64, performs range normalization as follows: (1) making all pixels non-negative,
-(2) normalization by dividing on a max pixel if only it is > 1.0, assuming in other case that image is normalized;
-'uint8' - (1) make normalization according by the 'norm' rules, (2) scale to the max uint8 value 255;  
-'uint16' - (1) make normalization according by the 'norm' rules, (2) scale to max uint16 value 65535;  
-'0,1' - outputs np.float64, performs same operations as for the 'norm' rules but divides anyway by non-zero max pixel value,
-treating as the non-zero max pixel value >= 1e-9;  
-'min-max' - outputs np.float64, perform the full scale or min-max normalization of an image I: (I - min(I))/(max(I) - min(I)),
-if max(I) - min(I) >= 1e-9;  
-'z-score' - outputs np.float64, performs the z-score normalization of an image I or statistical pixel values conversion 
-(in units of std): (I - mean(I)) / std(I), if std(I) >= 1e-9, such that mean(I) → 0, var(I) → 1.  
+
+The `option` argument controls how pixel values are converted.
+
+- `"neg.norm."` normalizes pixel values to fit within `[-1.0, 1.0]` and returns an `np.float64` image.
+- `"int8"` applies `"neg.norm."`, then scales and rounds the result to `np.int8` values within `[-127, 127]`.
+- `"int16"` applies `"neg.norm."`, then scales and rounds the result to `np.int16` values within `[-32767, 32767]`.
+- `"norm"` (default) shifts all pixels if the minimum is negative, so the minimum becomes zero. It then divides by
+  the resulting maximum if that value exceeds `1.0` and returns an `np.float64` image.
+- `"uint8"` applies `"norm"`, multiplies by `255`, and rounds to `np.uint8`.
+- `"uint16"` applies `"norm"`, multiplies by `65535`, and rounds to `np.uint16`.
+- `"0,1"` applies `"norm"` and scales the peak to `1.0` if it is at least `1e-9`. The result is `np.float64`.
+- `"min-max"` returns an `np.float64` image. If the difference between the maximum and minimum is at least `1e-9`,
+  it maps both endpoints to `0.0` and `1.0` using `(I - min(I)) / (max(I) - min(I))`, where `I` is the input image.
+- `"z-score"` returns an `np.float64` image. If the standard deviation is at least `1e-9`, it standardizes pixel
+  values using `(I - mean(I)) / std(I)` so the result has a mean of zero and a variance of one.
 
 ### Compatibility with numpy >= 2.0.0
 Even though all tests have been passed for the latest on 26-03-2026 numpy ver. 2.4.3, please create an issue if something
