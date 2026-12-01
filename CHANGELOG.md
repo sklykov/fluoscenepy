@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).    
 
+# [0.1.2] - 2026-12-01
+### Fixed
+- Shared object lists between scenes and noise re-application when adding objects; 
+- Corrected background noise clipping and signed image normalization;
+- Prevented division by zero when normalizing bead profiles with no positive pixels;
+- Clarified method docstrings.
+### Changed
+- Raised the minimum supported Python version from 3.8 to 3.10;
+- Consolidated repeated tests and expanded coverage of basic package usage and Numba-generated profiles;
+- GitHub Actions now runs tests before publishing tagged releases to PyPI.
+
 # [0.1.1] - 2026-05-06
 ### Added
 - 3 more options for casting by the ***UscopeScene.cast_image(...)*** method;
