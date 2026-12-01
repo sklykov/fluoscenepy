@@ -7,85 +7,103 @@ For running collected here tests, it's enough to run the command "pytest" from t
 
 @author: Sergei Klykov
 
-@licence: MIT
+@license: MIT
 
 """
 # %% Imports
 import numpy as np
 import pytest
 
-from ..fluoscene import FluorObj, UscopeScene, clean_fluoscene_cache, numba_installed, precompile_fluoscene
-from ..utils.comp_funcs import get_ellipse_sizes, get_radius_gaussian
+from fluoscenepy import FluorObj, UscopeScene, clean_fluoscene_cache, precompile_fluoscene
+from fluoscenepy.fluoscene import numba_installed
+from fluoscenepy.utils.comp_funcs import get_ellipse_sizes, get_radius_gaussian
 
 
 # %% Tests
-def test_scene_initialization():
+@pytest.mark.parametrize(("kwargs", "expected_exception"),
+                         [({"width": 1, "height": 6}, ValueError),
+                          ({"width": 12, "height": 3}, ValueError),
+                          ({"width": 4.5, "height": 6}, TypeError),
+                          ({"width": 8, "height": 3.75}, ValueError),
+                          ({"width": 8, "height": 10.75}, TypeError),
+                          ({"width": -10, "height": 6}, ValueError),
+                          ({"width": 5, "height": 4, "image_type": 'none'}, ValueError),
+                         ])
+def test_scene_initialization(kwargs: dict, expected_exception: Exception):
     """
-    Test the 'UscopeScene' class initialization cases.
+    Test specific input parameters when initialization should throw an exception.
+
+    Parameters
+    ----------
+    kwargs : dict
+        Initialization key-worded parameters.
+    expected_exception : Exception
+        Expected type of exception to catch.
 
     Returns
     -------
-    None.
+    None
+    """
+    with pytest.raises(expected_exception):
+        UscopeScene(**kwargs)
+
+
+@pytest.mark.parametrize(argnames=("image_type", "expected_dtype", "expected_max"),
+                         argvalues=[pytest.param("uint8", np.uint8, 255, id="uint8-string"),
+                                    pytest.param(np.uint8, np.uint8, 255, id="uint8-type"),
+                                    pytest.param("uint16", np.uint16, 65535, id="uint16-string"),
+                                    pytest.param(np.uint16, np.uint16, 65535, id="uint16-type"),
+                                    pytest.param("float", np.float64, 1.0, id="float-string"),
+                                    pytest.param(np.float64, np.float64, 1.0, id="float64-type"),
+                                    ])
+def test_scene_img_type_init(image_type: str | type[np.generic], expected_dtype: type[np.generic], expected_max: int | float) -> None:
+    """
+    Check that each accepted image type creates a blank scene with the expected format.
+
+    Parameters
+    ----------
+    image_type : str or NumPy scalar type
+        Constructor argument selecting the image format.
+    expected_dtype : type
+        NumPy data type of the image array.
+    expected_max : int or float
+        Maximum pixel intensity allowed by the scene.
+
+    Returns
+    -------
+    None
 
     """
-    try:
-        UscopeScene(width=1, height=6)
-        raise AssertionError("\nWrong initialization (UscopeScene(width=1, height=6)) not thrown the error")
-    except ValueError:
-        pass
-    try:
-        UscopeScene(width=12, height=3)
-        raise AssertionError("\nWrong initialization (UscopeScene(width=12, height=3)) not thrown the error")
-    except ValueError:
-        pass
-    try:
-        UscopeScene(width=4.5, height=6)
-        raise AssertionError("\nWrong initialization (UscopeScene(width=4.5, height=6)) not thrown the error")
-    except TypeError:
-        pass
-    try:
-        UscopeScene(width=5, height=4, image_type='none')
-        raise AssertionError("\nWrong initialization (UscopeScene(width=2, height=2, img_type='none')) not thrown the error")
-    except ValueError:
-        pass
-    scene = UscopeScene(width=51, height=100, image_type='uint16'); scene2 = UscopeScene(width=31, height=101, image_type=np.uint16)
-    assert scene.max_pixel_value == scene2.max_pixel_value, 'Wrong initialization for image types np.uint16 and "uint16" '
-    scene = UscopeScene(width=51, height=100, image_type='float'); scene2 = UscopeScene(width=31, height=101, image_type=np.float64)
-    assert abs(scene.max_pixel_value - scene2.max_pixel_value) < 1E-6, 'Wrong initialization for image types np.uint16 and "uint16" '
+    # Use unequal dimensions to catch a width and height swap
+    scene = UscopeScene(width=5, height=4, image_type=image_type, numba_precompile=False)
+    assert scene.image is not None
+    assert scene.image.shape == (4, 5)
+    assert scene.image.dtype == expected_dtype
+    assert scene.max_pixel_value == expected_max
+    np.testing.assert_array_equal(scene.image, 0)
+
+
+@pytest.mark.parametrize(argnames=("init_sizes", "init_shifts", "shape_type", "expected_exception"),
+                         argvalues=[(-0.4, (0, 0), "r", ValueError), (5, 1.0, "round", TypeError),
+                                    ((4.0, 4.0, 0.25), (0.0, 0.1), "r", ValueError),
+                                    ((1.49, 1.0, 2.18), (0.0, 0.1), "el", ValueError)])
+def test_init_fluorobj(init_sizes: int | float | tuple[int | float, ...],
+                       init_shifts: int | float | tuple[int | float, ...],
+                       shape_type: str, expected_exception: Exception):
+    with pytest.raises(expected_exception):
+        FluorObj(typical_size=init_sizes, center_shifts=init_shifts, shape_type=shape_type)
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")  # ignore any custom UserWarning, in test scenario - 'numba' not installed Warning
-def test_fluorobj_initialization():
+def test_fluorobj_init_usage():
     """
-    Test the 'UscopeScene' class initialization cases.
+    Test the 'FluorObj' class initialization + usage of common methods.
 
     Returns
     -------
     None.
 
     """
-    # False parameters provided for initialization - tests should fail
-    try:
-        FluorObj(typical_size=-0.4)
-        raise AssertionError("\nWrong initialization (FluorObj(typical_size=-0.4)) not thrown the error")
-    except ValueError:
-        pass
-    try:
-        FluorObj(typical_size=5, center_shifts=1.0)
-        raise AssertionError("\nWrong initialization (FluorObj(typical_size=5, center_shifts=1.0) not thrown the error")
-    except TypeError:
-        pass
-    try:
-        FluorObj(typical_size=(4.0, 4.0, 0.25), center_shifts=(0.0, 0.1))
-        raise AssertionError("\nWrong initialization FluorObj(typical_size=(4.0, 4.0, 0.25), center_shifts=(0.0, 0.1) not thrown the error")
-    except ValueError:
-        pass
-    try:
-        FluorObj(typical_size=(1.49, 1.0, 2.18), center_shifts=(0.0, 0.1), shape_type='el')
-        raise AssertionError(("\nWrong initialization FluorObj(typical_size=(1.49, 1.0, 2.18), center_shifts=(0.0, 0.1), shape_type='el') "
-                       + " - not thrown the error for typical sizes out of range"))
-    except ValueError:
-        pass
     # Checking initialization logic - acceptable parameters passed
     flobj = FluorObj(typical_size=4.75); flobj.get_shape(); flobj.crop_shape()
     assert flobj.profile.shape[0] > 4 and flobj.profile.shape[1] > 4, f"Profile sizes out of the expected range (5, 5): {flobj.profile.shape}"
@@ -99,6 +117,37 @@ def test_fluorobj_initialization():
     flobj = FluorObj(typical_size=(3.2, 4.2, -0.51*np.pi), shape_type='el'); flobj.get_shape(accelerated=True); flobj.crop_shape()
     flobj.get_casted_shape(max_pixel_value=100.0, image_type=np.float64)
     assert np.max(flobj.casted_profile) >= 100.0, f"Profile not casted properly, max value: {np.max(flobj.profile)}"
+
+
+# Skip both shape cases when Numba is unavailable (by the pytest.mark.skipif decorator)
+# pytest.param wraps the input parameter along with the id for better inspection of failed tests
+@pytest.mark.skipif(not numba_installed, reason="Numba is required for the accelerated shape comparison")
+@pytest.mark.parametrize("bead_kwargs",
+                         [pytest.param({"typical_size": 3.5, "center_shifts": (0.25, 0.3)}, id="shifted-round"),
+                          pytest.param({"typical_size": (4.2, 3.0, 0.4), "center_shifts": (0.25, 0.3), "shape_type": "ellipse"},
+                                        id="shifted-rotated-ellipse",),
+                         ],
+                        )
+def test_numba_shape_matches_numpy(bead_kwargs: dict) -> None:
+    """
+    Compare both shape implementations on the same bead geometry.
+
+    Parameters
+    ----------
+    bead_kwargs : dict
+        Arguments for constructing the same bead for each implementation.
+
+    Returns
+    -------
+    None
+
+    """
+    numpy_profile = FluorObj(**bead_kwargs).get_shape(accelerated=False)
+    numba_profile = FluorObj(**bead_kwargs).get_shape(accelerated=True)
+
+    assert numpy_profile is not None
+    assert numba_profile is not None
+    np.testing.assert_allclose(numba_profile, numpy_profile, equal_nan=False)
 
 
 def test_objects_generation():
@@ -147,26 +196,20 @@ def test_other_methods():
 
     """
     scene4 = UscopeScene(width=63, height=57); objs4 = None
-    try:
-        import numba
-        if numba is not None:
-            scene4.get_objects_acc(mean_size=(3.75, 3.0), size_std=(0.25, 0.19), intensity_range=(195, 235), n_objects=2, shapes='round')
-            scene4.get_objects_acc(mean_size=(3.75, 3.0), size_std=(0.25, 0.19), intensity_range=(195, 235), n_objects=2, shapes='ellipse')
-            objs4 = scene4.get_objects_acc(mean_size=(3.75, 3.0), size_std=(0.25, 0.19), intensity_range=(195, 235),
-                                           n_objects=4, shapes='mixed')
-    except (ModuleNotFoundError, ImportError):
-        objs4 = scene4.get_random_objects(mean_size=(3.75, 3.0), size_std=(0.25, 0.19), intensity_range=(195, 235),
-                                          n_objects=4, shapes='mixed')
-    if objs4 is not None:
-        placed_objs = scene4.set_random_places(objs4, overlapping=False, touching=False, only_within_scene=True)
-        scene4.put_objects_on(placed_objs, save_only_objects_inside=True)
-        noisy_img = UscopeScene.noise2image(scene4.image)
-        assert noisy_img.shape == scene4.image.shape, "Shapes of input and output images for noise2image() method not equal"
-        assert np.max(noisy_img) != np.max(scene4.image), "Max pixel values for noisy and source image should be different"
-        noisy_img2 = UscopeScene.noise2image(scene4.image, mean_g=2, sigma_g=21, gain_p=0.5)
-        assert np.max(noisy_img2) < np.max(scene4.image), "Gain hasn't reduced max pixel value in process of adding noise to an image"
+    if numba_installed:
+        scene4.get_objects_acc(mean_size=(3.75, 3.0), size_std=(0.25, 0.19), intensity_range=(195, 235), n_objects=2, shapes='round')
+        scene4.get_objects_acc(mean_size=(3.75, 3.0), size_std=(0.25, 0.19), intensity_range=(195, 235), n_objects=2, shapes='ellipse')
+        objs4 = scene4.get_objects_acc(mean_size=(3.75, 3.0), size_std=(0.25, 0.19), intensity_range=(195, 235), n_objects=4, shapes='mixed')
     else:
-        raise AssertionError("\nSomething wrong with 'get_random_objects' method (check 'test_other_methods' function)")
+        objs4 = scene4.get_random_objects(mean_size=(3.75, 3.0), size_std=(0.25, 0.19), intensity_range=(195, 235), n_objects=4, shapes='mixed')
+    assert objs4 is not None, "Some Objects should be generated by 'get_objects_acc' or by 'get_random_objects'"
+    placed_objs = scene4.set_random_places(objs4, overlapping=False, touching=False, only_within_scene=True)
+    scene4.put_objects_on(placed_objs, save_only_objects_inside=True)
+    noisy_img = UscopeScene.noise2image(scene4.image)
+    assert noisy_img.shape == scene4.image.shape, "Shapes of input and output images for noise2image() method not equal"
+    assert np.max(noisy_img) != np.max(scene4.image), "Max pixel values for noisy and source image should be different"
+    noisy_img2 = UscopeScene.noise2image(scene4.image, mean_g=2, sigma_g=21, gain_p=0.5)
+    assert np.max(noisy_img2) < np.max(scene4.image), "Gain hasn't reduced max pixel value in process of adding noise to an image"
 
 
 def test_radiuses_generation():
@@ -181,7 +224,7 @@ def test_radiuses_generation():
     for _ in range(250):
         r = get_radius_gaussian(r=1.5, r_std=1.0, mean_size=1.5, size_std=1.0)
         assert r >= 0.5, f"Generated r < 0.5: {round(r, 3)}"
-        a, b, angle = get_ellipse_sizes(mean_size=(3.0, 2.0), size_std=(2.0, 1.0))
+        a, b, _ = get_ellipse_sizes(mean_size=(3.0, 2.0), size_std=(2.0, 1.0))
         r_min = min(a, b); r_max = max(a, b)
         assert r_min > 1.0 and r_max > 1.5, f"Sizes for ellipse {a, b} less than smallest acceptable values"
 

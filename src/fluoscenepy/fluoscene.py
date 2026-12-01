@@ -4,7 +4,7 @@ Main script for the 'fluoscenepy' package.
 
 @author: Sergei Klykov, '@sklykov' on GitHub
 
-@licence: MIT, @year: 2026
+@license: MIT, @year: 2026
 
 """
 # %% Imports, module variables
@@ -13,7 +13,6 @@ import random
 import time
 import warnings
 from pathlib import Path
-from typing import Optional, Tuple, Union
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -49,6 +48,9 @@ if numba_installed:
     from .utils.compiled_objects_gen import discrete_shaped_bead_acc, discrete_shaped_ellipse_acc
 
 
+_ImageType = str | type[np.uint8] | type[np.uint16] | type[np.float64]
+
+
 # %% Scene (image) class def.
 class UscopeScene:
     """
@@ -65,43 +67,39 @@ class UscopeScene:
     """
 
     # Class parameters
-    width: int = 4; height: int = 4; __warn_message: str = ""; max_pixel_value: Union[int, float, np.integer, np.floating] = 255
-    img_type: DTypeLike = np.uint8; acceptable_img_types: list = ['uint8', 'uint16', 'float', np.uint8, np.uint16, np.float64]
-    shape: tuple = (height, width); fluo_objects: list = []; shape_types: list = ['mixed', 'round', 'r', 'ellipse', 'el']
-    image: Optional[np.ndarray] = None  # now, image can be None as well as np.ndarray after generation
+    width: int = 4; height: int = 4; __warn_message: str = ""; max_pixel_value: int | float | np.integer | np.floating = 255
+    img_type: DTypeLike = np.uint8
+    acceptable_img_types: tuple[_ImageType, ...] = ('uint8', 'uint16', 'float', np.uint8, np.uint16, np.float64)
+    shape: tuple[int, int] = (height, width); shape_types: tuple[str, ...] = ('mixed', 'round', 'r', 'ellipse', 'el')
+    image: np.ndarray | None = None  # now, image can be None as well as np.ndarray after generation
     __image_cleared: bool = True  # for tracking that the scene was cleared (zeroed)
-    __available_coordinates: list = []; __binary_placement_mask: Optional[np.ndarray] = None
-    denoised_image: Optional[np.ndarray] = None  # keep copy of an initial, free from noise image
+    __available_coordinates: list = []; __binary_placement_mask: np.ndarray | None = None
+    denoised_image: np.ndarray | None = None  # keep copy of an initial, free from noise image
     __restricted_coordinates: list = []; __noise_added: bool = False  # for tracking that the noise has been added
-    # placeholders for classes used for precompilation of methods by numba
-    __round_fl_obj: Optional["FluorObj"] = None; __ellipse_fl_obj: Optional["FluorObj"] = None
     # short identifiers for the supported casting options as strings
-    __cast_options: list = ["neg.norm.", "int8", "int16", "norm", "uint8", "uint16", "0,1", "min-max", "z-score"]
+    __cast_options: tuple[str, ...] = ("neg.norm.", "int8", "int16", "norm", "uint8", "uint16", "0,1", "min-max", "z-score")
+    __noise_props: tuple[int | None, int | float | None, int | float | None, float] | None = None
 
-    def __init__(self, width: int, height: int, image_type: Union[str, np.uint8, np.uint16, np.float64] = 'uint8',
+    def __init__(self, width: int, height: int, image_type: _ImageType = 'uint8',
                  numba_precompile: bool = True):
         """
-        Initialize the class wrapper for store the current "scene" or microscopic image.
+        Initialize a blank microscopy scene.
 
         Parameters
         ----------
-        width : int \n
-            Width of the scene in pixels. \n
-        height : int \n
-            Height of the scene in pixels. \n
-        image_type : str | np.uint8 | np.uint16 | np.float64, optional \n
-            Image type, for supported ones see the acceptable types. The default is 'uint8'. \n
-        numba_precompile : bool, optional \n
-            Flag for precompilation of computing methods using 'numba' library (if it's installed). The default is True.
+        width : int
+            Width of the scene in pixels, at least 4.
+        height : int
+            Height of the scene in pixels, at least 4.
+        image_type : str or NumPy scalar type, optional
+            One of 'uint8', 'uint16', 'float', np.uint8, np.uint16 or np.float64. The default is 'uint8'.
+        numba_precompile : bool, optional
+            Compile the shape-calculation functions in advance if Numba is installed. The default is True.
 
         Raises
         ------
-        ValueError \n
-            If provided parameters are inconsistent, e.g. width or height < 2. \n
-
-        Returns
-        -------
-        None.
+        ValueError
+            If either dimension is less than 4 pixels or the image type is unsupported.
 
         """
         # Check provided width and height
@@ -125,19 +123,18 @@ class UscopeScene:
         self.image = np.zeros(shape=(height, width), dtype=self.img_type)
         self.__image_cleared = True; self.shape = (self.height, self.width)
         self.methods_precompiled = False  # flag for retaining if the objects shape calculation methods precompiled
+        self.fluo_objects: list[FluorObj] = []  # initially, no objects are stored
         # Precompile of calculation methods for making calculations more convenient
         if numba_precompile and numba_installed:
-            self.__round_fl_obj = FluorObj(typical_size=2.02, center_shifts=(0.1, -0.2))
-            self.__ellipse_fl_obj = FluorObj(typical_size=(2.02, 1.52, np.pi / 3.0), center_shifts=(-0.1, 0.2), shape_type='ellipse')
             self.precompile_methods()
 
     # %% Objects specification / generation
     @classmethod
-    def get_random_objects(cls, mean_size: Union[Union[int, float], Tuple[Union[int, float], Union[int, float]]],
-                           size_std: Union[Union[int, float], Tuple[Union[int, float], Union[int, float]]],
-                           intensity_range: Tuple[Union[int, float], Union[int, float]],
-                           n_objects: int = 2, shapes: str = 'round', image_type: Union[str, np.uint8, np.uint16, np.float64] = 'uint8',
-                           verbose_info: bool = False, accelerated: bool = False) -> Tuple["FluorObj", ...]:
+    def get_random_objects(cls, mean_size: int | float | tuple[int | float, int | float],
+                           size_std: int | float | tuple[int | float, int | float],
+                           intensity_range: tuple[int | float, int | float],
+                           n_objects: int = 2, shapes: str = 'round', image_type: _ImageType = 'uint8',
+                           verbose_info: bool = False, accelerated: bool = False) -> tuple["FluorObj", ...]:
         """
         Generate objects with randomized shape sizes, for shape types: 'round', 'ellipse', 'mixed' (random choice between first two).
 
@@ -145,9 +142,9 @@ class UscopeScene:
 
         Parameters
         ----------
-        mean_size : Union[Union[int, float], tuple] \n
+        mean_size : int, float or tuple \n
             Mean size(-s) of randomized objects. Integer or float is supposed to be used for round particles, tuple - for ellipse. \n
-        size_std : Union[Union[int, float], tuple] \n
+        size_std : int, float or tuple \n
             Standard deviation of mean size(-s). \n
         intensity_range : tuple \n
             (Min, Max) intensities for randomized choice of the maximum intensity along the profile. \n
@@ -155,7 +152,7 @@ class UscopeScene:
             Number of generated objects. The default is 2. \n
         shapes : str, optional \n
             Implemented in FluorObj() shapes: 'round', 'ellipse' or 'mixed' them (randomly selected). The default is 'round'. \n
-        image_type : Union[str, np.uint8, np.uint16, np.float64], optional \n
+        image_type : str or NumPy scalar type, optional \n
             Image type of the scene on which the objects will be placed and cast to. The default is 'uint8'. \n
         verbose_info : bool, optional \n
             Flag for printing out verbose information about the generation progress (use it for many objects generation).
@@ -227,9 +224,10 @@ class UscopeScene:
             print_out_elapsed_t(t_ov_1, operation="Overall generation")
         return tuple(fl_objects)
 
-    def get_objects_acc(self, mean_size: Union[Union[int, float], tuple], size_std: Union[Union[int, float], tuple], intensity_range: tuple,
-                        n_objects: int = 2, shapes: str = 'round', image_type: Union[str, np.uint8, np.uint16, np.float64] = 'uint8',
-                        verbose_info: bool = False) -> tuple:
+    def get_objects_acc(self, mean_size: int | float | tuple[int | float, int | float],
+                        size_std: int | float | tuple[int | float, int | float], intensity_range: tuple[int | float, int | float],
+                        n_objects: int = 2, shapes: str = 'round', image_type: _ImageType = 'uint8',
+                        verbose_info: bool = False) -> tuple["FluorObj", ...]:
         """
         Generate objects with randomized shape sizes, for shape types: 'round', 'ellipse', 'mixed' (random choice between first two).
 
@@ -238,9 +236,9 @@ class UscopeScene:
 
         Parameters
         ----------
-        mean_size : Union[Union[int, float], tuple]  \n
+        mean_size : int, float or tuple \n
             Mean size(-s) of randomized objects. Integer or float is supposed to be used for round particles, tuple - for ellipse. \n
-        size_std : Union[Union[int, float], tuple]  \n
+        size_std : int, float or tuple \n
             Standard deviation of mean size(-s). \n
         intensity_range : tuple  \n
             (Min, Max) intensities for randomized choice of the maximum intensity along the profile.  \n
@@ -248,7 +246,7 @@ class UscopeScene:
             Number of generated objects. The default is 2.  \n
         shapes : str, optional  \n
             Implemented in FluorObj() shapes: 'round', 'ellipse' or 'mixed' them (randomly selected). The default is 'round'.   \n
-        image_type : Union[str, np.uint8, np.uint16, np.float64], optional  \n
+        image_type : str or NumPy scalar type, optional \n
             Image type of the scene on which the objects will be placed and cast to. The default is 'uint8'.  \n
         verbose_info : bool, optional  \n
             Flag for printing out verbose information about the generation progress (use it for many objects generation).
@@ -334,18 +332,19 @@ class UscopeScene:
         if not self.methods_precompiled:
             if verbose_info:
                 t_ov_1 = time.perf_counter()
-            if self.__round_fl_obj is None or self.__ellipse_fl_obj is None:
-                self.__round_fl_obj = FluorObj(typical_size=2.02, center_shifts=(0.1, -0.2))
-                self.__ellipse_fl_obj = FluorObj(typical_size=(2.02, 1.52, np.pi / 3.0), center_shifts=(-0.1, 0.2), shape_type='ellipse')
-            self.__round_fl_obj.get_shape(accelerated=True); self.__ellipse_fl_obj.get_shape(accelerated=True)
+            # Compile both shape paths using temporary objects
+            round_obj = FluorObj(typical_size=2.02, center_shifts=(0.1, -0.2))
+            ellipse_obj = FluorObj(typical_size=(2.02, 1.52, np.pi / 3.0), center_shifts=(-0.1, 0.2), shape_type='ellipse')
+            round_obj.get_shape(accelerated=True)
+            ellipse_obj.get_shape(accelerated=True)
             self.methods_precompiled = True
             if verbose_info:
                 print_out_elapsed_t(t_ov_1, "*** Precompilation")
         return self.methods_precompiled
 
     @staticmethod
-    def get_round_objects(mean_size: float, size_std: float, intensity_range: tuple, n_objects: int = 2, shape_r_type: str = 'mixed',
-                          image_type: Union[str, np.uint8, np.uint16, np.float64] = 'uint8') -> tuple:
+    def get_round_objects(mean_size: float, size_std: float, intensity_range: tuple[int | float, int | float], n_objects: int = 2,
+                          shape_r_type: str = 'mixed', image_type: _ImageType = 'uint8') -> tuple["FluorObj", ...]:
         """
         Generate round shaped objects (as FluorObj class instances) with continuous shapes (see FluorObj class documentation).
 
@@ -361,7 +360,7 @@ class UscopeScene:
             Number of generated objects. The default is 2. \n
         shape_r_type : str, optional \n
             Acceptable by FluorObj class round and computed shape types. The default is 'mixed'. \n
-        image_type : Union[str, np.uint8, np.uint16, np.float64], optional \n
+        image_type : str or NumPy scalar type, optional \n
             Type of image used for a scene. The default is 'uint8'. \n
 
         Returns
@@ -370,7 +369,7 @@ class UscopeScene:
             Generated objects.
 
         """
-        fl_objects = []; min_intensity, max_intensity = intensity_range; fl_intensity: Union[int, float]
+        fl_objects = []; min_intensity, max_intensity = intensity_range; fl_intensity: int | float
         shape_types = FluorObj.valuable_round_shapes[:]; random.shuffle(shape_types)
         for _ in range(n_objects):
             # Random selection of central shifts for placement
@@ -401,8 +400,8 @@ class UscopeScene:
         return tuple(fl_objects)
 
     # %% Randomly assigning coordinates for objects
-    def set_random_places(self, fluo_objects: Tuple["FluorObj", ...] = (), overlapping: bool = True, touching: bool = True,
-                          only_within_scene: bool = False, verbose_info: bool = False) -> Tuple["FluorObj", ...]:
+    def set_random_places(self, fluo_objects: tuple["FluorObj", ...] = (), overlapping: bool = True, touching: bool = True,
+                          only_within_scene: bool = False, verbose_info: bool = False) -> tuple["FluorObj", ...]:
         """
         Set random coordinates within scene (or partially outside) for provided objects.
 
@@ -427,7 +426,7 @@ class UscopeScene:
         Returns
         -------
         tuple \n
-            With the placed objects.
+            Containing placed objects (FluorObj instances).
 
         """
         if len(fluo_objects) > 0 and self.image is not None:
@@ -643,32 +642,34 @@ class UscopeScene:
     def put_objects_on(self, fluo_objects: tuple = (), save_objects: bool = True, save_only_objects_inside: bool = False,
                        rewrite_objects: bool = False):
         """
-        Put the provided objects on the scene by checking pixelwise the provided profiles.
+        Draw the provided objects on the scene.
 
-        In the case of intersection of two objects profiles, selecting the maximum intensity from them.
+        Where object profiles overlap, use the higher intensity at each pixel.
 
         Parameters
         ----------
-        fluo_objects : tuple, optional  \n
-            Fluorescent objects, instances of FluorObj class, packed in a tuple. The default is (). \n
-        save_objects : bool, optional \n
-            If True, will save (append) objects in the class attribute 'fluo_objects'. The default is True. \n
-            Note that, if it's False, then before placing the objects, the scene will be cleared
-            (stored before objects will be removed from it). \n
-        save_only_objects_inside : bool, optional \n
-            Save in the class attribute ('fluo_objects') only objects that are inside the image. The default is False. \n
-        rewrite_objects : bool, optional \n
-            If True, it forces to substitute stored objects in the class attribute 'fluo_objects' with the provided ones.
-            The default is False. \n
+        fluo_objects : tuple of FluorObj, optional
+            Objects to draw. The default is an empty tuple.
+        save_objects : bool, optional
+            Save the provided objects in the scene's ``fluo_objects`` list. If False, clear the
+            image before drawing and keep the existing saved list. The default is True.
+        save_only_objects_inside : bool, optional
+            When saving objects, save only those marked as within the image. The default is False.
+        rewrite_objects : bool, optional
+            When ``save_objects`` is True, replace the saved list used by ``recreate_scene()``. \n
+            If the scene already has saved objects, their previously drawn pixels remain visible
+            until the image is cleared. The default is False, which appends to the saved list.
 
         Returns
         -------
-        None.
+        None
 
         """
         if len(fluo_objects) > 0:
             if len(self.fluo_objects) == 0 or not save_objects:
                 self.clear_scene()  # clear the scene before placing the objects only if there are no saved objects and the flag is False
+            if self.__noise_added and self.denoised_image is not None:
+                self.image = self.denoised_image.copy()  # use as the source image the noiseless initial image and add noise later
             for fluo_obj in fluo_objects:
                 if fluo_obj.within_image and fluo_obj.casted_profile is not None and self.image is not None:
                     i_start, j_start = fluo_obj.external_upper_coordinates; i_size, j_size = fluo_obj.casted_profile.shape
@@ -692,6 +693,9 @@ class UscopeScene:
                                     self.__image_cleared = False
                             m += 1  # next column of the cast profile
                         k += 1  # next row of the cast profile
+            if self.__noise_added and self.__noise_props is not None and self.image is not None:
+                self.denoised_image = self.image.copy()  # put the image with newly placed objects as a noise-free one
+                self.add_noise(*self.__noise_props)  # re-apply the used before noise properties
             if save_objects:
                 l_fluo_objects = list(fluo_objects)  # conversion input tuple to the list
                 if save_only_objects_inside:
@@ -721,7 +725,7 @@ class UscopeScene:
 
     def recreate_scene(self):
         """
-        Recreate the saved objects in the class attribute 'fluo_objects' on the cleared before scene.
+        Redraw this scene's saved objects after the image has been cleared.
 
         Returns
         -------
@@ -793,6 +797,8 @@ class UscopeScene:
         if not self.__image_cleared:
             self.image = np.zeros(shape=(self.height, self.width), dtype=self.img_type)
             self.__binary_placement_mask = None; self.__image_cleared = True
+            if self.__noise_added and self.denoised_image is not None:  # clear also stored noise-free image
+                self.denoised_image = None; self.__noise_added = False
 
     def is_blank(self) -> bool:
         """
@@ -807,26 +813,39 @@ class UscopeScene:
         return self.__image_cleared
 
     # %% Adding shot and detector noise
-    def add_noise(self, seed: Optional[int] = None, mean_g: Union[int, float, None] = None,
-                  sigma_g: Union[int, float, None] = None, gain_p: float = 1.0) -> Optional[np.ndarray]:
+    def add_noise(self, seed: int | None = None, mean_g: int | float | None = None,
+                  sigma_g: int | float | None = None, gain_p: float = 1.0) -> np.ndarray | None:
         """
-        Add pixelwise at first Poisson (signal dependent shot noise) and after background (Gaussian or detector) noise.
+        Add Poisson shot noise and Gaussian background noise to the scene.
 
-        The equation for replacing an original pixel value: z = gain_p*Poisson(pixel) + Gaussian(mean_g, sigma_g) - as in ref. [3] \n
-        The original background (simply defined as zero valued pixel) will be set as: z0 = Gaussian(mean_g, sigma_g)  \n
-        Negative or exceeding of maximum value of original type of input image would be clipped to 0 or to max value accordingly. \n
-        Note that if the called again on the scene, this method will add newly generated noise to the initial image. \n
+        For each positive pixel, use its intensity as the mean of a Poisson sample, multiply
+        that sample by ``gain_p``, and add a Gaussian background sample (see reference [3]). \n
+        Zero-valued pixels receive only the background. Negative Gaussian samples are clipped
+        to zero, and the result is capped at the maximum intensity for the scene's image type.
+        Repeated calls generate noise from the saved noise-free image.
 
         Parameters
         ----------
-        seed : int, optional \n
-            Long integer for initializing pseudorandom generator for repeating generated sequences. The default is None. \n
-        mean_g : Union[int, float, None], optional \n
-            Mean for additive Gaussian noise. If None, will be set to 0.125*(max pixel value in an image). The default is None. \n
-        sigma_g : Union[int, float, None], optional \n
-            Sigma for additive Gaussian noise. If None, will be set to 0.04125*(max pixel value in an image). The default is None. \n
-        gain_p: float, optional \n
-            Gain (alpha) parameter for multiplying of Poisson distributed value of pixel intensity. The default is 1.0. \n
+        seed : int or None, optional
+            Non-negative integer seed for reproducible sampling, including zero. The default,
+            None, lets the random number generator choose a seed.
+        mean_g : int, float or None, optional
+            Finite, non-negative mean of the Gaussian background before clipping, in pixel intensity
+            units. Zero centers the noise distribution at zero. \n
+            The default, None, uses 12.5% of the highest pixel value in the noise-free scene.
+        sigma_g : int, float or None, optional
+            Finite, non-negative standard deviation of the Gaussian background, in pixel intensity
+            units. Zero gives a constant background equal to ``mean_g``. \n
+            The default, None, uses 33% of the effective ``mean_g``, including an explicitly supplied mean.
+        gain_p : float, optional
+            Finite, non-negative multiplier for the Poisson sample. Zero removes the Poisson
+            contribution, leaving only the Gaussian background. The default is 1.0.
+
+        Returns
+        -------
+        numpy.ndarray or None
+            The scene image after adding noise. A cleared scene returns its blank image.
+            Returns None if the scene has no image.
 
         References
         ----------
@@ -835,16 +854,20 @@ class UscopeScene:
         [2] Online Resource: https://bioimagebook.github.io/chapters/3-fluorescence/3-formation_noise/formation_noise.html  \n
         [3] "Optimal inversion of the generalized Anscombe transformation for Poisson-Gaussian noise", M. Mäkitalo, A. Foi (2012) \n
 
-        Returns
-        -------
-        numpy.ndarray | None \n
-            The scene added shot (Poisson) and detector (Gaussian) noises if image is provided. \n
-
         """
         if seed is None:
             rng = np.random.default_rng()
         else:
             rng = np.random.default_rng(seed)
+        # Reject input negative noise properties
+        if gain_p < 0.0 or (mean_g is not None and mean_g < 0.0 ) or (sigma_g is not None and sigma_g < 0.0):
+            raise ValueError("All Noise Properties should have non-negative values")
+        # Make the estimation of mean and sigma for a normal distribution to be based on the original noiseless image
+        if self.__noise_added and self.denoised_image is not None:
+            self.image = self.denoised_image.copy()  # since the the image used later for adding a noise
+        elif not self.__noise_added and self.image is not None:
+            self.denoised_image = self.image.copy()  # copy initial scene without noise
+        # Adding noise pixelwise
         if not self.__image_cleared and self.image is not None:
             # Add the Gaussian noise (background)
             if mean_g is None:
@@ -855,10 +878,6 @@ class UscopeScene:
             noisy_background = np.where(noisy_background < 0.0, 0.0, noisy_background)  # check that all pixel values are positive
             # Substitute the calculated exact pixel value with the Poisson distributed one due to the properties of commonly used cameras
             h, w = self.image.shape; raw_pixels = np.zeros(shape=self.image.shape)
-            if not self.__noise_added:
-                self.denoised_image = self.image.copy()  # copy initial scene without noise
-            elif self.denoised_image is not None:
-                self.image = self.denoised_image.copy()  # restore the initial image by the copying the content of the denoised image
             # Generate and add noise pixelwise
             for i in range(h):
                 for j in range(w):
@@ -868,7 +887,8 @@ class UscopeScene:
                         if raw_pixels[i, j] > self.max_pixel_value:
                             raw_pixels[i, j] = self.max_pixel_value  # check that the pixel values are still in range with the image type
                     else:
-                        raw_pixels[i, j] = noisy_background[i, j]
+                        raw_pixels[i, j] = noisy_background[i, j] if noisy_background[i, j] < self.max_pixel_value else self.max_pixel_value
+            self.__noise_props = (seed, mean_g, sigma_g, gain_p)  # retain the used noise properties
             # Casting the noisy image back to the original image format
             if self.img_type == 'uint16' or self.img_type is np.uint16 or self.img_type == 'uint8' or self.img_type is np.uint8:
                 self.image = np.round(raw_pixels, 0).astype(self.img_type)
@@ -877,7 +897,7 @@ class UscopeScene:
             self.__noise_added = True  # switch the flag for tracking that the noise has been added
         return self.image
 
-    def remove_noise(self) -> Optional[np.ndarray]:
+    def remove_noise(self) -> np.ndarray | None:
         """
         Remove added previously noise by copying the stored in 'denoise_image' pixel content.
 
@@ -892,33 +912,45 @@ class UscopeScene:
         return self.image
 
     @staticmethod
-    def noise2image(image: np.ndarray, seed: Optional[int] = None, mean_g: Union[int, float, None] = None,
-                    sigma_g: Union[int, float, None] = None, gain_p: float = 1.0) -> np.ndarray:
+    def noise2image(image: np.ndarray, seed: int | None = None, mean_g: int | float | None = None,
+                    sigma_g: int | float | None = None, gain_p: float = 1.0) -> np.ndarray:
         """
-        Add pixelwise at first Poisson (signal dependent shot noise) and after background (Gaussian or detector) noise.
+        Return a copy of an image with Poisson shot noise and Gaussian background noise.
 
-        The equation for replacing an original pixel value: z = gain_p*Poisson(pixel) + Gaussian(mean_g, sigma_g) - as in ref. [3] \n
-        The original background (simply defined as zero valued pixel) will be set as: z0 = Gaussian(mean_g, sigma_g)  \n
-        Negative or exceeding of maximum value of original type of input image would be clipped to 0 or to max value accordingly. \n
-        Note that if the called again on the scene, this method will add newly generated noise to the initial image. \n
+        For each positive pixel, use its intensity as the mean of a Poisson sample, multiply
+        that sample by ``gain_p``, and add a Gaussian background sample (see reference [3]). \n
+        Pixels with zero or negative intensity receive only the background. Negative Gaussian
+        samples are clipped to zero, and the result is capped at the maximum intensity for
+        the image type.
 
         Parameters
         ----------
-        image : np.ndarray \n
-            2D array as an image.\n
-        seed : int, optional\n
-            Integer seed used for repeatability of numpy random generation methods. The default is None.
-        mean_g : Union[int, float, None], optional\n
-            rng.normal(mean_g, sigma_g...) - used in this call. The default is None (mean = 0.125*max(source_image)).\n
-        sigma_g : Union[int, float, None], optional\n
-            rng.normal(mean_g, sigma_g...) - used in this call. The default is None (sigma = 0.04125*max(source_image)).\n
-        gain_p: float, optional \n
-            Gain (alpha) parameter for multiplying of Poisson distributed value of pixel intensity. The default is 1.0. \n
+        image : numpy.ndarray
+            Two-dimensional image with dtype ``uint8``, ``uint16``, or ``float64``.
+        seed : int or None, optional
+            Non-negative integer seed for reproducible sampling, including zero. The default,
+            None, lets the random number generator choose a seed.
+        mean_g : int, float or None, optional
+            Finite, non-negative mean of the Gaussian background before clipping, in pixel intensity
+            units. Zero centers the distribution at zero. \n
+            The default, None, uses 12.5% of the highest pixel value in the input image.
+        sigma_g : int, float or None, optional
+            Finite, non-negative standard deviation of the Gaussian background, in pixel intensity
+            units. Zero gives a constant background equal to ``mean_g``. \n
+            The default, None, uses 33% of the effective ``mean_g``, including an explicitly supplied mean.
+        gain_p : float, optional
+            Finite, non-negative multiplier for the Poisson sample. Zero removes the Poisson
+            contribution, leaving only the Gaussian background. The default is 1.0.
+
+        Returns
+        -------
+        numpy.ndarray
+            Noisy image with the same shape and dtype as the input image.
 
         Raises
         ------
         ValueError
-            Check error signature.
+            If the input image has an unsupported dtype.
 
         References
         ----------
@@ -927,19 +959,17 @@ class UscopeScene:
         [2] Online Resource: https://bioimagebook.github.io/chapters/3-fluorescence/3-formation_noise/formation_noise.html  \n
         [3] "Optimal inversion of the generalized Anscombe transformation for Poisson-Gaussian noise", M. Mäkitalo, A. Foi (2012) \n
 
-        Returns
-        -------
-        noisy_image : np.ndarray \n
-            With the type as the input image.\n
-
         """
         source_image = np.copy(image)  # to guarantee that input image is not modified
-        max_pixel_value: Union[np.integer, float]
+        max_pixel_value: np.integer | float
         # Initialize random generator using provided seed
         if seed is None:
             rng = np.random.default_rng()
         else:
             rng = np.random.default_rng(seed)
+        # Reject input negative noise properties
+        if gain_p < 0.0 or (mean_g is not None and mean_g < 0.0 ) or (sigma_g is not None and sigma_g < 0.0):
+            raise ValueError("All Noise Properties should have non-negative values")
         # Add the Gaussian noise (background)
         if mean_g is None:
             mean_g = 0.125*np.max(source_image)  # 12.5% of the max value
@@ -967,7 +997,7 @@ class UscopeScene:
                     if raw_pixels[i, j] > max_pixel_value:
                         raw_pixels[i, j] = max_pixel_value  # check that the pixel values are still in range with the image type
                 else:
-                    raw_pixels[i, j] = noisy_background[i, j]
+                    raw_pixels[i, j] = noisy_background[i, j] if noisy_background[i, j] < max_pixel_value else max_pixel_value
         # Casting the noisy image back to the original image format
         if source_image.dtype == np.uint8 or source_image.dtype == np.uint16:
             noisy_image = np.round(raw_pixels, 0).astype(source_image.dtype)
@@ -985,7 +1015,7 @@ class UscopeScene:
         ----------
         img : np.ndarray\n
             Input image as numpy array with real dtype.\n
-        option : str, Optional\n
+        option : str, optional\n
             One of the options: 'neg.norm.', 'int8', 'int16', where:\n
             'neg.norm.' - outputs np.float64 image normalized to [-1.0, 1.0] ('negative normalized'); \n
             'int8' - outputs np.int8 image rescaled to [-127, 127] (int8 plus max range in a sense: [-max, max]); \n
@@ -1001,7 +1031,7 @@ class UscopeScene:
             'z-score' - outputs np.float64, performs z-score normalization or statistical pixel values conversion (std units)\n
                         such as: mean(I) -> 0, var(I) -> 1 by (I - mean(I)) / std(I), if std(I) >= 1e-9\n
 
-        suppress_warnings : bool, Optional\n
+        suppress_warnings : bool, optional\n
             If True, this method won't throw any UserWarning, in particular about detected too noisy or flat image to be converted.\n
 
         Raises
@@ -1030,14 +1060,14 @@ class UscopeScene:
         if option in cls.__cast_options and not is_img_noisy:
             if option == cls.__cast_options[0]:  # "neg.norm."
                 minp = np.min(target); maxp = np.max(target)
+                # Image already contains the negative values
                 if minp < 0.0:
                     # Following logic applied: [-2.0, 0.0, 0.8] -> [-1.0, 0.0, 0.4] - not scaled to [-1.0, 1.0] but normalized to [-1.0, 1.0]
-                    minpa = np.abs(minp); maxpa = np.abs(maxp)
-                    if minpa > maxpa and minpa > 1.0:
-                        target /= minpa
-                    elif maxpa > minpa and maxpa > 1.0:
-                        target /= maxpa
+                    scale = max(abs(minp), abs(maxp))
+                    if scale > 1.0:
+                        target /= scale  # simplify the selection of the proper abs max pixel value for scaling
                     return target
+                # Image has only positive values -> its pixel values should be shifted to the negative end
                 else:
                     target -= 0.5*maxp  # shift image from [0.0 ... max] to [-0.5*max, 0.5*max]
                     maxp = np.max(target)
@@ -1146,9 +1176,15 @@ class UscopeScene:
         return target
 
     @staticmethod
-    def is_image_too_noisy(img: np.ndarray) -> Tuple[bool, str]:
+    def is_image_too_noisy(img: np.ndarray) -> tuple[bool, str]:
         """
-        Check if the provided image contains some signal or just noise.
+        Check if the provided image contains some signal or just almost noise.
+
+        "Too noisy" criteria: \n
+        1. If SNR estimated, then image is "too noisy" for SNR < 5.0; \n
+        2. If SNR hasn't been estimated, then image is "too noisy" if 99% percentile of all
+        pixel values is less than selected absolute min. pixel value, which is selected
+        between 1e-6, 1e-9, 1e-12 values based on max abs. pixel value of an input image.
 
         Parameters
         ----------
@@ -1157,7 +1193,7 @@ class UscopeScene:
 
         Returns
         -------
-        Tuple[bool, str] \n
+        tuple[bool, str] \n
             First variable is True, if image is defined as containing noise only,\n
             second variable - report about the possible reasons if first is True.
 
@@ -1180,7 +1216,7 @@ class UscopeScene:
                 snr = pixels_spread / sigma  # estimates SNR of an image
             else:
                 if pixels_spread > 0:
-                    p25, p75 = np.percentile(target, [25, 75]); sigma = p75 - p25 / 1.349  # use interquantile estimation of sigma
+                    p25, p75 = np.percentile(target, [25, 75]); sigma = (p75 - p25) / 1.349  # use inter quantile estimation of sigma
                     if sigma > 0.0:
                         snr = pixels_spread / sigma  # estimates SNR of an image
                     else:
@@ -1205,7 +1241,7 @@ class FluorObj:
 
     # Class parameters
     shape_type: str = ""; border_type: str = ""; shape_method: str = ""; explicit_shape_name: str = ""
-    profile: Optional[np.ndarray] = None  # holds an image (profile) of the object
+    profile: np.ndarray | None = None  # holds an image (profile) of the object
     __acceptable_shape_types: list = ['round', 'r', 'ellipse', 'el', 'curved', 'c']  # shape types of the object
     __acceptable_border_types: list = ['precise', 'pr', 'computed', 'co']; radius: float = 0.0; a: float = 0.0; b: float = 0.0
     typical_sizes: tuple = ()  # for storing descriptive parameters for curve describing the shape of the object
@@ -1214,15 +1250,16 @@ class FluorObj:
                                         'bump2', 'bump cube', 'bump3', 'bump ^8', 'bump8', 'smooth circle', 'smcir', 'oversampled circle',
                                         'ovcir', 'undersampled circle', 'uncir', 'circle', 'c']
     valuable_round_shapes: list = ['bump cube', 'bump ^8', 'gaussian']   # more natural looking structures
-    image_type = None; center_shifts: tuple = (0.0, 0.0)   # subpixel shift of the center of the object
-    casted_profile: Optional[np.ndarray] = None  # cast profile to a normalized one for a provided image in a method
+    image_type: _ImageType | None = None
+    center_shifts: tuple = (0.0, 0.0)   # subpixel shift of the center of the object
+    casted_profile: np.ndarray | None = None  # cast profile to a normalized one for a provided image in a method
     __profile_cropped: bool = False  # flag for setting if the profile was cropped (zero pixel rows / columns removed)
     external_upper_coordinates: tuple = (0, 0)  # external image coordinates of the upper left pixel
     __external_image_sizes: tuple = (0, 0)   # sizes of an external image coordinates of the upper left pixel
     within_image: bool = False  # flag for checking that the profile is still within the image
 
-    def __init__(self, typical_size: Union[Union[int, float], Tuple[Union[int, float], Union[int, float], float]],
-                 center_shifts: Tuple[Union[int, float], Union[int, float]] = (0.0, 0.0), shape_type: str = 'round',
+    def __init__(self, typical_size: int | float | tuple[int | float, int | float, float],
+                 center_shifts: tuple[int | float, int | float] = (0.0, 0.0), shape_type: str = 'round',
                  border_type: str = 'precise', shape_method: str = ''):
         """
         Initialize the class representation of a fluorescent object.
@@ -1231,7 +1268,7 @@ class FluorObj:
 
         Parameters
         ----------
-        typical_size : Union[Union[int, float], tuple] \n
+        typical_size : int, float or tuple \n
             Typical sizes of the object, e.g. for a bead - diameter (float or int - Real number in general),
             for ellipse - tuple with axes a, b and angle in radians (3 values). \n
         center_shifts : tuple, optional \n
@@ -1358,8 +1395,8 @@ class FluorObj:
         print(info_str, flush=True)
 
     # %% Calculate and plot shape
-    def get_shape(self, center_shifts: Optional[Tuple[Union[int, float], Union[int, float]]] = None,
-                  accelerated: bool = False) -> Optional[np.ndarray]:
+    def get_shape(self, center_shifts: tuple[int | float, int | float] | None = None,
+                  accelerated: bool = False) -> np.ndarray | None:
         """
         Calculate and return 2D intensity normalized (to the range [0.0, 1.0]) distribution of the object shape.
 
@@ -1424,16 +1461,15 @@ class FluorObj:
         self.__profile_cropped = False  # set it to the default value, the profile is uncropped
         return self.profile
 
-    def get_casted_shape(self, max_pixel_value: Union[int, float],
-                         image_type: Union[str, np.uint8, np.uint16, np.float64] = 'uint8') -> Optional[np.ndarray]:
+    def get_casted_shape(self, max_pixel_value: int | float, image_type: _ImageType = 'uint8') -> np.ndarray | None:
         """
         Calculate cast from the computed normalized object shape.
 
         Parameters
         ----------
-        max_pixel_value :  Union[int, float] \n
+        max_pixel_value : int or float \n
             Maximum intensity or pixel value of the object. \n
-        image_type : Union[str, np.uint8, np.uint16, np.float64], optional \n
+        image_type : str or NumPy scalar type, optional \n
             Type for casting. The default is 'uint8'. \n
 
         Raises
@@ -1469,7 +1505,7 @@ class FluorObj:
         else:
             self.casted_profile = None; return self.casted_profile
 
-    def crop_shape(self) -> Optional[np.ndarray]:
+    def crop_shape(self) -> np.ndarray | None:
         """
         Crop zero intensity parts (borders) of the computed profile.
 

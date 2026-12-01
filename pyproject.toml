@@ -5,10 +5,11 @@ authors = [
     {name = "Sergei Klykov"},
     {email = "sergej.klykow@gmail.com"}
 ]
-description = "Simulation of a microscopic image with round (beads) and elongated fluorescent objects"
+description = "Simulation of a microscopic image with fluorescent objects featuring round (beads) and elongated shapes"
+keywords = ["fluorescent-microscopic-image-simulation"]
 readme = "README.md"
 # license = {file = "LICENSE"}  # includes the whole text in METADATA, maybe not so convenient
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
@@ -21,8 +22,6 @@ dependencies = [
 performance = ["numba>=0.57.1"]
 dev = ["ruff", "mypy", "pytest"]
 all = ["numba>=0.57.1"]
-
-keywords = ["fluorescent-microscopic-image-simulation"]
 
 [project.urls]  # METADATA in wheel file will represent the data below by using pip show zernpy -v
 # The links below are mapped / parsed by the PyPi website
@@ -51,7 +50,7 @@ build-backend = "setuptools.build_meta"
 
 # Typing checks by mypy, not strict mode
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.10"
 warn_unused_configs = true  # mypy will warn if any of options below not valid
 warn_redundant_casts = true  # warn about unnecessary cast(): from typing import cast
 warn_unused_ignores = true  # warn about unused comments '# type: ignore'
@@ -64,7 +63,6 @@ exclude = [
     '^build/',
     '^dist/',
     '^src/fluoscenepy/case_studies/',
-	'^src/fluoscenepy/tests/'
 ]
 [[tool.mypy.overrides]]  # for ignoring warning about not checked imported libraries
 module = ["numba"]
@@ -74,11 +72,11 @@ ignore_missing_imports = true
 [tool.ruff]
 line-length = 145  # my own preference
 indent-width = 4
-target-version = "py311"
+target-version = "py310"
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "B", "SIM"]
 ignore = ["E702", "E402", # used in the IDE
-    "SIM108", # many ternany operator replacements in a code
+    "SIM108", # many ternary operator replacements in a code
     "SIM113", # potentially can break logic in a loop
 ]
 [tool.ruff.format]

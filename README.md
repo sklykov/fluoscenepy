@@ -1,4 +1,4 @@
-# 'fluoscenepy' Project
+# fluoscenepy
 [![Tests](https://github.com/sklykov/fluoscenepy/actions/workflows/test.yaml/badge.svg)](https://github.com/sklykov/fluoscenepy/actions/workflows/test.yaml)
 [![PyPI](https://img.shields.io/pypi/v/fluoscenepy)](https://pypi.org/project/fluoscenepy/) 
 [![License](https://img.shields.io/github/license/sklykov/fluoscenepy)](https://github.com/sklykov/fluoscenepy/blob/main/LICENSE)
@@ -9,6 +9,8 @@ calculated using various computational approaches.
 While this may sound ambitious, please consider it as an earnest attempt to provide a useful tool for diverse applications, such 
 as evaluating image processing workflows, rather than a fully established or peer-reviewed solution. It is a work in progress, 
 intended to support experimental analyses rather than to represent a finalized, validated methodology.
+
+Requires Python 3.10 or newer.
 
 ### Rationale for Project Development
 Although there are numerous advanced projects (for instance, [Synthetic objects generation](https://github.com/applied-systems-biology/DeconvTest/blob/3b83758a8956e93879734292e27ea1259c9e54fe/DeconvTest/modules/input_objects.py) 
@@ -93,29 +95,28 @@ Shifted "Precise" Circle:
 ![Shifted Precise Circle](./src/fluoscenepy/readme_images/Precise_bordered_circle_rad_1px_shift(0.24,0).png "Shifted Precise Circle 1px R") 
 
 ### Generation of a microscopic image ("fluorescence scene")
-It can be achieved by placing circular of elliptical particles on the "scene". Check the API documentation for all 
-available methods for making it. 
-One of the straightforward way is just to use methods for generation of objects with random shapes, sizes, maximum intensities, and 
-placed randomly on the scene. The code example: 
+Place circular or elliptical particles in a scene to generate a fluorescence image. The example below generates objects
+with random shapes, sizes, and peak intensities, then places them at random positions within the scene.
+
 ```python
-from fluoscenepy import FluorObj, UscopeScene
+from fluoscenepy import UscopeScene
 samples = UscopeScene.get_random_objects(mean_size=(9.11, 6.56), size_std=(1.15, 0.82), 
                                          shapes='mixed', intensity_range=(185, 252), 
                                          n_objects=12, verbose_info=True)
 scene = UscopeScene(width=62, height=54)
 samples_pl = scene.set_random_places(samples, overlapping=False, touching=False, 
                                      only_within_scene=True, verbose_info=True)
-# Placing objects randomly on the scene, without noise
+# Draw the positioned objects before adding noise
 scene.put_objects_on(samples_pl, save_only_objects_inside=True)
-scene.add_noise()  # adding standard noise
+scene.add_noise()  # Apply the default Poisson and Gaussian noise model
 ```
-For comparison, generated scene without standard for CMOS cameras additional noise:     
+The generated scene before noise is added.
 
-![Scene w/t noise](./src/fluoscenepy/readme_images/Scene_without_noise_1.png "Scene without Noise")
+![Scene without noise](./src/fluoscenepy/readme_images/Scene_without_noise_1.png)
 
-Generated scene with additional noise calculated with default method parameters:    
+The same scene after calling `scene.add_noise()` with the default Poisson and Gaussian noise settings.
 
-![Scene w/t noise](./src/fluoscenepy/readme_images/Scene_with_noise_1.png "Scene without Noise")
+![Scene with noise](./src/fluoscenepy/readme_images/Scene_with_noise_1.png)
 
 ### Performance of calculations
 Note that even single 'precise' shaped round object (bead) generation can take around 2 seconds for the diameter 12 pixels
@@ -173,29 +174,36 @@ verification can significantly increase processing time, potentially taking seve
 of a single object.
 
 ### Casting of images
-The target image (2D numpy array) can be cast or transformed with various possible options: "neg.norm.", "int8", "int16",
-"norm", "uint8", "uint16", "0,1", "min-max", "z-score". All conversion implies that the input image contains some signal 
-(not only noise presented or an image is flat, i.e. contains mostly same pixel values). 
-Check auto report formed after calling ***cast_image(...)*** method.   
-Minimal code sample:
-````python
+
+`UscopeScene.cast_image()` converts or normalizes a 2D NumPy array. If the method detects a flat or overly noisy
+image, it reports which conversion it applied. Set `suppress_warnings=True` to hide the warning.
+
+The example uses `option="0,1"` to map the dark background to `0.0` and the bright square to `1.0`.
+
+```python
+import numpy as np
+
 from fluoscenepy import UscopeScene
-img_norm = UscopeScene.cast_image(img, option="0,1")   # normalized to the range [0.0, 1.0] img
-````
-Casting rules are depending on the acceptable 'option' variable:  
-'neg.norm.' - outputs np.float64 image normalized to the range [-1.0, 1.0] ('negative normalized');  
-'int8' - outputs np.int8 image rescaled to the range [-127, 127];  
-'int16' - outputs np.int16 image rescaled to the range [-32767, 32767];  
-'norm' (default) - outputs np.float64, performs range normalization as follows: (1) making all pixels non-negative,
-(2) normalization by dividing on a max pixel if only it is > 1.0, assuming in other case that image is normalized;
-'uint8' - (1) make normalization according by the 'norm' rules, (2) scale to the max uint8 value 255;  
-'uint16' - (1) make normalization according by the 'norm' rules, (2) scale to max uint16 value 65535;  
-'0,1' - outputs np.float64, performs same operations as for the 'norm' rules but divides anyway by non-zero max pixel value,
-treating as the non-zero max pixel value >= 1e-9;  
-'min-max' - outputs np.float64, perform the full scale or min-max normalization of an image I: (I - min(I))/(max(I) - min(I)),
-if max(I) - min(I) >= 1e-9;  
-'z-score' - outputs np.float64, performs the z-score normalization of an image I or statistical pixel values conversion 
-(in units of std): (I - mean(I)) / std(I), if std(I) >= 1e-9, such that mean(I) → 0, var(I) → 1.  
+
+img = np.zeros((12, 12), dtype=np.uint16)
+img[4:8, 4:8] = 400  # Set the 4 × 4 square to an intensity of 400
+img_norm = UscopeScene.cast_image(img, option="0,1")  # Map background to 0.0 and the square to 1.0
+```
+
+The `option` argument controls how pixel values are converted.
+
+- `"neg.norm."` normalizes pixel values to fit within `[-1.0, 1.0]` and returns an `np.float64` image.
+- `"int8"` applies `"neg.norm."`, then scales and rounds the result to `np.int8` values within `[-127, 127]`.
+- `"int16"` applies `"neg.norm."`, then scales and rounds the result to `np.int16` values within `[-32767, 32767]`.
+- `"norm"` (default) shifts all pixels if the minimum is negative, so the minimum becomes zero. It then divides by
+  the resulting maximum if that value exceeds `1.0` and returns an `np.float64` image.
+- `"uint8"` applies `"norm"`, multiplies by `255`, and rounds to `np.uint8`.
+- `"uint16"` applies `"norm"`, multiplies by `65535`, and rounds to `np.uint16`.
+- `"0,1"` applies `"norm"` and scales the peak to `1.0` if it is at least `1e-9`. The result is `np.float64`.
+- `"min-max"` returns an `np.float64` image. If the difference between the maximum and minimum is at least `1e-9`,
+  it maps both endpoints to `0.0` and `1.0` using `(I - min(I)) / (max(I) - min(I))`, where `I` is the input image.
+- `"z-score"` returns an `np.float64` image. If the standard deviation is at least `1e-9`, it standardizes pixel
+  values using `(I - mean(I)) / std(I)` so the result has a mean of zero and a variance of one.
 
 ### Compatibility with numpy >= 2.0.0
 Even though all tests have been passed for the latest on 26-03-2026 numpy ver. 2.4.3, please create an issue if something
